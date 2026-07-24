@@ -1,0 +1,7 @@
+pydantic>=2
+openai
+httpx
+loguru
+python-dotenv
+pytest
+pydantic_settings
