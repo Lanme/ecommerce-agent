@@ -8,7 +8,7 @@ from schemas.tool import ToolResult
 from llm.base import BaseLLM
 from tools.registry import ToolRegistry
 from .session import ChatSession
-
+from schemas.tool import ToolCall
 
 class Agent:
     """
@@ -20,7 +20,7 @@ class Agent:
     3. 维护会话上下文
     """
 
-
+    MAX_TOOL_ROUNDS = 5
     def __init__(
         self,
         llm: BaseLLM,
@@ -46,7 +46,6 @@ class Agent:
                 )
             )
 
-
         session.add_message(
             Message(
                 role=Role.USER,
@@ -54,16 +53,29 @@ class Agent:
             )
         )
 
+        for _ in range(self.MAX_TOOL_ROUNDS):
+            print("LLM输入:", session.history)
+            response = await self.llm.chat(
+                messages=session.history,
+                tools=self.tool_registry.definitions(),
+            )
 
-        response = await self.llm.chat(
-            messages=session.history,
-            tools=self.tool_registry.definitions(),
-        )
+            print("LLM输出:", response)
 
-        print("第一次LLM:", response)
-        # 普通回答
-        if not response.tool_calls:
+            # 没有Tool，结束
+            if not response.tool_calls:
 
+                session.add_message(
+                    Message(
+                        role=Role.ASSISTANT,
+                        content=response.content,
+                    )
+                )
+
+                return response.content
+
+
+            # 保存Assistant Tool Call
             session.add_message(
                 Message(
                     role=Role.ASSISTANT,
@@ -71,56 +83,36 @@ class Agent:
                     tool_calls=response.tool_calls,
                 )
             )
-
-            return response.content
-
-        session.add_message(
-            Message(
-                role=Role.ASSISTANT,
-                content=response.content,
-                tool_calls=response.tool_calls, 
+            await self._execute_tool_calls(
+            session,
+            response.tool_calls,
             )
-        )
-        # Tool调用
-        for tool_call in response.tool_calls:
-            print("开始执行Tool:", tool_call.name)
+
+
+        raise RuntimeError("Tool calling exceeded maximum rounds.")
+        
+    async def _execute_tool_calls(
+    self,
+    session: ChatSession,
+    tool_calls: list[ToolCall],
+    ):
+        for tool_call in tool_calls:
 
             tool = self.tool_registry.get(
                 tool_call.name
             )
 
-
-            result: ToolResult = await tool.execute(
+            result = await tool.execute(
                 **tool_call.arguments
             )
 
-            print("Tool结果:", result.data)
             session.add_message(
                 Message(
                     role=Role.TOOL,
                     tool_call_id=tool_call.id,
                     content=json.dumps(
                         result.data,
-                        ensure_ascii=False
+                        ensure_ascii=False,
                     ),
                 )
             )
-
-
-        # Tool结果再次交给LLM
-        print (session.history)
-        final_response = await self.llm.chat(
-            messages=session.history,
-            tools=self.tool_registry.definitions(),
-        )
-
-        print("第二次LLM:", final_response)
-        session.add_message(
-            Message(
-                role=Role.ASSISTANT,
-                content=final_response.content,
-            )
-        )
-
-
-        return final_response.content

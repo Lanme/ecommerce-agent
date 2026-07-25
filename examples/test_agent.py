@@ -7,7 +7,8 @@ from tools.registry import ToolRegistry
 from tools.time_tool import GetCurrentTimeTool
 
 from llm.factory import create_llm
-
+from tools.order_tool import OrderTool
+from tools.refund_tool import RefundTool
 
 async def main():
 
@@ -16,7 +17,13 @@ async def main():
     registry.register(
         GetCurrentTimeTool()
     )
-
+    registry.register(
+        OrderTool()
+    )   
+    registry.register(
+    RefundTool()
+    )
+    
 
     llm = create_llm()
 
@@ -24,20 +31,40 @@ async def main():
     agent = Agent(
         llm=llm,
         tool_registry=registry,
-        system_prompt="你是一个电商客服助手",
+        system_prompt="""
+你是一个电商客服助手。
+
+你的职责：
+1. 回答用户问题
+2. 用户申请退款，申请拦截物流，必须提交人工审核
+"""
     )
 
 
     session = ChatSession()
 
 
-    result = await agent.chat(
-        session,
-        "现在几点？"
-    )
+    while True:
+
+        user_input = input(
+            "\n用户:"
+        )
+        user_input = user_input.encode("utf-8","ignore").decode("utf-8")
+
+        if user_input == "exit":
+            break
 
 
-    print(result)
+        result = await agent.chat(
+            session,
+            user_input
+        )
+
+
+        print(
+            "\nAgent:",
+            result
+        )
 
 
 

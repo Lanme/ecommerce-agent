@@ -5,15 +5,6 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 
-# class ToolDefinition(BaseModel):
-#     """Definition of a callable tool exposed to the LLM."""
-
-#     name: str = Field(description="Unique name of the tool.")
-#     description: str = Field(description="Human-readable description of what the tool does.")
-#     parameters: dict[str, Any] = Field(
-#         default_factory=dict,
-#         description="JSON Schema describing the tool input parameters.",
-#     )
 class ToolDefinition(BaseModel):
 
     name: str
