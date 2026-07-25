@@ -123,7 +123,7 @@ class RefundRepository:
     def get_pending_reviews(
         self,
         status: str,
-    ) -> Optional[dict]:
+    ) -> list[dict]:
 
         conn = get_connection()
 
@@ -135,6 +135,7 @@ class RefundRepository:
             SELECT *
             FROM refunds
             WHERE status = ?
+            ORDER BY created_at DESC
             """,
             (
                 status,
@@ -142,13 +143,12 @@ class RefundRepository:
         )
 
 
-        row = cursor.fetchone()
+        rows = cursor.fetchall()
 
         conn.close()
 
 
-        if row is None:
-            return None
-
-
-        return dict(row)
+        return [
+            dict(row)
+            for row in rows
+        ]

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
-
+from agent.state import RefundState
+from agent.extractor import update_refund_state
 from schemas.message import Message, Role
 from schemas.tool import ToolResult
+from agent.prompt_builder import build_state_prompt
 
 from llm.base import BaseLLM
 from tools.registry import ToolRegistry
@@ -30,7 +32,7 @@ class Agent:
         self.llm = llm
         self.tool_registry = tool_registry
         self.system_prompt = system_prompt
-
+        self.refund_state = RefundState()
 
     async def chat(
         self,
@@ -46,17 +48,40 @@ class Agent:
                 )
             )
 
+        
+        # ① 更新退款状态
+        update_refund_state(
+            self.refund_state,
+            user_input,
+        )
+
+        # ② 保存用户消息
         session.add_message(
             Message(
                 role=Role.USER,
                 content=user_input,
             )
         )
+        # print(self.refund_state)
 
         for _ in range(self.MAX_TOOL_ROUNDS):
-            print("LLM输入:", session.history)
+
+            state_prompt = build_state_prompt(
+                self.refund_state
+            )
+
+            messages = session.history.copy()
+
+            messages.insert(
+                1,
+                Message(
+                    role=Role.SYSTEM,
+                    content=state_prompt,
+                )
+            )
+            print("LLM输入:", messages)
             response = await self.llm.chat(
-                messages=session.history,
+                messages=messages,
                 tools=self.tool_registry.definitions(),
             )
 
@@ -71,6 +96,9 @@ class Agent:
                         content=response.content,
                     )
                 )
+                print("\n========== Agent State ==========")
+                print(self.refund_state)
+                print("=================================\n")
 
                 return response.content
 
@@ -105,6 +133,19 @@ class Agent:
             result = await tool.execute(
                 **tool_call.arguments
             )
+            # 同步更新 Agent State
+
+            if tool_call.name == "get_order":
+
+                self.refund_state.order_status = result.data.get(
+                    "order_status"
+                )
+
+            elif tool_call.name == "get_logistics":
+
+                self.refund_state.logistics_status = result.data.get(
+                    "status"
+                )
 
             session.add_message(
                 Message(

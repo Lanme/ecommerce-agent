@@ -10,11 +10,6 @@ class RefundTool(BaseTool):
     name = "submit_refund_request"
 
     description = """
-    用户申请退款，如果订单状态为“退款中”，告诉用户需要正在处理，耐心等待。如果是“已完成”，告知用户转接人工。
-    收集以下信息，
-    refund_type：“仅退款”还是“退货退款”，
-    reason：“退款原因”，
-    如果没有的话需要询问用户，
     创建退款申请并生成审核工单。
     """
 
