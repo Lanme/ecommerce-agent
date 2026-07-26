@@ -1,28 +1,23 @@
 from __future__ import annotations
 
 import json
-from agent.state import RefundState
-from agent.extractor import update_refund_state
-from schemas.message import Message, Role
-from schemas.tool import ToolResult
+
+from agent.state import ConversationState
+from agent.extractor import update_conversation_state
 from agent.prompt_builder import build_state_prompt
+
+from schemas.message import Message, Role
+from schemas.tool import ToolCall
 
 from llm.base import BaseLLM
 from tools.registry import ToolRegistry
 from .session import ChatSession
-from schemas.tool import ToolCall
+
 
 class Agent:
-    """
-    Agent核心执行器
-
-    负责:
-    1. 管理LLM调用
-    2. 调用Tool
-    3. 维护会话上下文
-    """
 
     MAX_TOOL_ROUNDS = 5
+
     def __init__(
         self,
         llm: BaseLLM,
@@ -32,7 +27,7 @@ class Agent:
         self.llm = llm
         self.tool_registry = tool_registry
         self.system_prompt = system_prompt
-        self.refund_state = RefundState()
+        self.state = ConversationState()
 
     async def chat(
         self,
@@ -40,120 +35,152 @@ class Agent:
         user_input: str,
     ) -> str:
 
-        if not session.history:
-            session.add_message(
-                Message(
-                    role=Role.SYSTEM,
-                    content=self.system_prompt,
-                )
-            )
-
-        
-        # ① 更新退款状态
-        update_refund_state(
-            self.refund_state,
+        # 1. 从用户输入中提取信息更新状态
+        update_conversation_state(
+            self.state,
             user_input,
         )
 
-        # ② 保存用户消息
-        session.add_message(
-            Message(
-                role=Role.USER,
-                content=user_input,
-            )
+        user_msg = Message(
+            role=Role.USER,
+            content=user_input,
         )
-        # print(self.refund_state)
 
+        await session.add_message(user_msg)
+        # 将用户消息存入长期历史
+        self.state.add_message(user_msg)
+
+        # --------------------------------------------------------
+        # 核心修改点：构建本次对话轮次（Turn）的临时消息列表
+        # --------------------------------------------------------
+        current_turn_messages = [
+            Message(
+                role=Role.SYSTEM,
+                content=self.system_prompt,
+            ),
+            Message(
+                role=Role.SYSTEM,
+                content=build_state_prompt(self.state),
+            ),
+        ]
+        # 引入之前的历史对话 (仅包含 USER 和最终的 ASSISTANT)
+        current_turn_messages.extend(list(self.state.chat_history))
+
+        # 2. Tool Loop
         for _ in range(self.MAX_TOOL_ROUNDS):
 
-            state_prompt = build_state_prompt(
-                self.refund_state
-            )
+            print("LLM输入：")
+            print(current_turn_messages)
 
-            messages = session.history.copy()
-
-            messages.insert(
-                1,
-                Message(
-                    role=Role.SYSTEM,
-                    content=state_prompt,
-                )
-            )
-            print("LLM输入:", messages)
             response = await self.llm.chat(
-                messages=messages,
+                messages=current_turn_messages,
                 tools=self.tool_registry.definitions(),
             )
 
-            print("LLM输出:", response)
+            print("LLM输出：")
+            print(response)
 
-            # 没有Tool，结束
+            # -----------------------------------
+            # 分支 A: 模型不需要调用 Tool，输出最终文本
+            # -----------------------------------
             if not response.tool_calls:
 
-                session.add_message(
-                    Message(
-                        role=Role.ASSISTANT,
-                        content=response.content,
-                    )
+                assistant_msg = Message(
+                    role=Role.ASSISTANT,
+                    content=response.content,
                 )
-                print("\n========== Agent State ==========")
-                print(self.refund_state)
-                print("=================================\n")
+
+                await session.add_message(assistant_msg)
+                # 只有最终的文本回复才放入长期 chat_history
+                self.state.add_message(assistant_msg)
+
+                print("\n========== ConversationState ==========")
+                print(self.state)
+                print("=======================================\n")
 
                 return response.content
 
-
-            # 保存Assistant Tool Call
-            session.add_message(
-                Message(
-                    role=Role.ASSISTANT,
-                    content=response.content,
-                    tool_calls=response.tool_calls,
-                )
+            # -----------------------------------
+            # 分支 B: 模型发起了 Tool Call
+            # -----------------------------------
+            
+            # 1) 构造带有 tool_calls 的 ASSISTANT 消息
+            assistant_tool_msg = Message(
+                role=Role.ASSISTANT,
+                content=response.content,
+                tool_calls=response.tool_calls,
             )
-            await self._execute_tool_calls(
-            session,
-            response.tool_calls,
+            await session.add_message(assistant_tool_msg)
+            
+            # 【关键修补】：将带有 tool_calls 的 ASSISTANT 消息追加到当前轮次消息中
+            current_turn_messages.append(assistant_tool_msg)
+
+            # 2) 执行 Tool 并拿到 Tool 消息列表
+            tool_msgs = await self._execute_tool_calls(
+                session,
+                response.tool_calls,
             )
 
+            # 【关键修补】：将 ROLE.TOOL 的消息紧接着追加到当前轮次消息中
+            current_turn_messages.extend(tool_msgs)
 
         raise RuntimeError("Tool calling exceeded maximum rounds.")
-        
+
     async def _execute_tool_calls(
-    self,
-    session: ChatSession,
-    tool_calls: list[ToolCall],
-    ):
+        self,
+        session: ChatSession,
+        tool_calls: list[ToolCall],
+    ) -> list[Message]:
+        
+        tool_msgs = []
+
         for tool_call in tool_calls:
 
-            tool = self.tool_registry.get(
-                tool_call.name
+            tool = self.tool_registry.get(tool_call.name)
+
+            result = await tool.execute(**tool_call.arguments)
+
+            # --------------------------------------------------------
+            # 🛡️ 增加防御性判断：仅在工具执行成功且包含必要字段时更新状态
+            # --------------------------------------------------------
+            if result.success and isinstance(result.data, dict):
+
+                if tool_call.name == "get_order":
+                    # 使用 .get() 避免 KeyError
+                    order_id = result.data.get("order_id")
+                    if order_id:
+                        order = self.state.get_order(order_id)
+                        order.order_status = result.data.get("order_status")
+                        self.state.last_tool_result = result.data
+
+                elif tool_call.name == "get_logistics":
+                    order_id = result.data.get("order_id")
+                    if order_id:
+                        order = self.state.get_order(order_id)
+                        order.logistics_status = result.data.get("status")
+                        self.state.last_tool_result = result.data
+
+                elif tool_call.name == "submit_refund_request":
+                    refund = result.data.get("refund")
+                    ticket = result.data.get("ticket")
+                    order = self.state.current()
+                    if order and refund and ticket:
+                        order.refund_id = refund.get("refund_id")
+                        order.ticket_id = ticket.get("ticket_id")
+                        self.state.last_tool_result = result.data
+
+            # 构建 Tool 回复消息
+            tool_msg = Message(
+                role=Role.TOOL,
+                tool_call_id=tool_call.id,
+                content=json.dumps(
+                    result.data if isinstance(result.data, dict) else {"error": str(result.data)},
+                    ensure_ascii=False,
+                ),
             )
 
-            result = await tool.execute(
-                **tool_call.arguments
-            )
-            # 同步更新 Agent State
+            await session.add_message(tool_msg)
+            tool_msgs.append(tool_msg)
 
-            if tool_call.name == "get_order":
-
-                self.refund_state.order_status = result.data.get(
-                    "order_status"
-                )
-
-            elif tool_call.name == "get_logistics":
-
-                self.refund_state.logistics_status = result.data.get(
-                    "status"
-                )
-
-            session.add_message(
-                Message(
-                    role=Role.TOOL,
-                    tool_call_id=tool_call.id,
-                    content=json.dumps(
-                        result.data,
-                        ensure_ascii=False,
-                    ),
-                )
-            )
+        # 返回生成的 Tool 消息列表，供外部临时拼接
+        return tool_msgs

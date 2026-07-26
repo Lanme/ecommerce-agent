@@ -13,7 +13,6 @@ class ServiceTicketRepository:
         ticket_type: str,
         related_id: str,
         order_id: str,
-        description: str,
     ) -> dict:
         """
         创建人工处理工单
@@ -33,10 +32,9 @@ class ServiceTicketRepository:
                 related_id,
                 order_id,
                 status,
-                description,
                 created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 ticket_id,
@@ -44,7 +42,6 @@ class ServiceTicketRepository:
                 related_id,
                 order_id,
                 "待处理",
-                description,
                 datetime.now().isoformat(),
             )
         )
@@ -237,3 +234,31 @@ class ServiceTicketRepository:
 
 
         return updated
+    def get_ticket_by_related_id(
+            self,
+            related_id: str,
+        ) -> Optional[dict]:
+            """
+            通过关联业务 ID (如 refund_id) 查询对应的工单记录
+            """
+            conn = get_connection()
+            cursor = conn.cursor()
+
+            cursor.execute(
+            """
+            SELECT *
+            FROM service_tickets
+            WHERE related_id = ?
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+                (related_id,)
+            )
+
+            row = cursor.fetchone()
+            conn.close()
+
+            if row is None:
+                return None
+
+            return dict(row)

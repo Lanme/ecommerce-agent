@@ -147,7 +147,6 @@ class RefundService:
                 ticket_type="物流拦截",
                 related_id=refund_id,
                 order_id=refund["order_id"],
-                description=f"物流拦截：退款 {refund_id}",
             )
 
         return {

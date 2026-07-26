@@ -180,7 +180,6 @@ def render_intercept_ticket_page() -> None:
         st.write("物流状态：", ticket.get("logistic_status"))
         st.write("退款状态：", ticket.get("refund_status"))
         st.write("退款原因：", ticket.get("refund_reason"))
-        st.write("工单说明：", ticket.get("description"))
 
         col1, col2 = st.columns(2)
 

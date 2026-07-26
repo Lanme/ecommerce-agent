@@ -6,3 +6,15 @@ python-dotenv
 pytest
 pydantic_settings
 streamlit
+sqlalchemy
+aiosqlite
+langchain
+langchain-community
+langchain-openai
+langchain-chroma
+langchain-text-splitters
+chromadb
+pypdf
+rank_bm25
+jieba
+langgraph

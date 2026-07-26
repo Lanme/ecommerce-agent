@@ -1,7 +1,10 @@
+# agent/extractor.py
+
 import re
 
-from agent.state import RefundState
-##后期可用LLM来识别
+from agent.state import ConversationState
+
+# 后期可替换成 LLM Extractor
 
 REASON_KEYWORDS = [
     "太贵",
@@ -16,45 +19,90 @@ REASON_KEYWORDS = [
 ]
 
 
-def update_refund_state(
-    state: RefundState,
+def update_conversation_state(
+    state: ConversationState,
     text: str,
 ):
+    """
+    从用户输入抽取信息，更新 ConversationState
+    """
 
-    # -----------------------
-    # order_id
-    # -----------------------
+    # ----------------------------
+    # order_id（支持多个）
+    # ----------------------------
 
-    match = re.search(
+    order_ids = re.findall(
         r"order[_ ]?\d+",
         text,
-        re.IGNORECASE,
+        flags=re.IGNORECASE,
     )
 
-    if match:
+    for order_id in order_ids:
 
-        state.order_id = match.group(0)
+        order_id = order_id.replace(" ", "_")
 
-    # -----------------------
+        state.get_order(order_id)
+
+    # ----------------------------
     # refund_type
-    # -----------------------
+    # ----------------------------
+
+    refund_type = None
 
     if "仅退款" in text:
 
-        state.refund_type = "仅退款"
+        refund_type = "仅退款"
 
     elif "退货退款" in text:
 
-        state.refund_type = "退货退款"
+        refund_type = "退货退款"
 
-    # -----------------------
+    # ----------------------------
     # refund_reason
-    # -----------------------
+    # ----------------------------
+
+    refund_reason = None
 
     for keyword in REASON_KEYWORDS:
 
         if keyword in text:
 
-            state.refund_reason = text
-
+            refund_reason = text
             break
+
+    # ----------------------------
+    # 更新所有订单
+    # ----------------------------
+
+    if order_ids:
+
+        for order_id in order_ids:
+
+            order = state.get_order(order_id)
+
+            if refund_type:
+
+                order.refund_type = refund_type
+
+            if refund_reason:
+
+                order.refund_reason = refund_reason
+
+    # ----------------------------
+    # 如果没有order_id
+    # 默认更新最近操作订单
+    # ----------------------------
+
+    elif state.current_order_id:
+
+        order = state.get_order(
+            state.current_order_id
+        )
+
+        if refund_type:
+
+            order.refund_type = refund_type
+
+        if refund_reason:
+
+            order.refund_reason = refund_reason

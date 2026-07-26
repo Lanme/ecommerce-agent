@@ -112,7 +112,6 @@ def init_db():
             status TEXT CHECK (
                 status IN ('待处理', '已完成') -- 👈 移除了末尾的多余逗号
             ),
-            description TEXT,
             created_at TEXT,
             FOREIGN KEY(order_id) REFERENCES orders(order_id)
         )

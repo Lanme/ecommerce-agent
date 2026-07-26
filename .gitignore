@@ -56,4 +56,8 @@ Thumbs.db
 logs/
 *.log
 
+# RAG local stores
+rag/data/
+rag/store/
+
 scripts/
